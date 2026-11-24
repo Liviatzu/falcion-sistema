@@ -1,4 +1,4 @@
-const CACHE = 'falcion-v198';
+const CACHE = 'falcion-v199';
 const ASSETS = ['./index.html', './manifest.json'];
 
 self.addEventListener('install', e => {

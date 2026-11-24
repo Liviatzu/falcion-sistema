@@ -4201,6 +4201,50 @@ async function editTask(id) {
   document.getElementById('t-status-group').style.display = 'block';
   openModal('modal-task');
 }
+// Registro automático de horas da tarefa (usado pelo status do cartão E pelo ✏️ Editar)
+// - Concluída: cria (ou atualiza) a visita no Registro de Visitas com o tempo previsto
+// - Reaberta (qualquer outro status): remove a visita automática
+async function syncTaskAutoVisit(id, task) {
+  const status = task.status || 'pending';
+  try {
+    const vSnap = await db.collection('visits').where('source_task_id','==',id).get();
+    const autoDocs = vSnap.docs.filter(d => d.data().auto_generated && !d.data().source_subtask_id);
+
+    if (status !== 'done') {
+      if (autoDocs.length) {
+        await Promise.all(autoDocs.map(d => d.ref.delete()));
+        toast('↩️ Visita automática removida pois tarefa foi reaberta');
+      }
+    } else if (!task.client_id) {
+      return;
+    } else if (!task.tempo_previsto) {
+      toast('⚠️ Tarefa concluída sem tempo previsto: as horas NÃO foram lançadas. Edite a tarefa e preencha o tempo.', 'error');
+      return;
+    } else {
+      const date = task.due || new Date().toISOString().slice(0,10);
+      const assignedArr = Array.isArray(task.assigned_to) ? task.assigned_to : (task.assigned_to ? [task.assigned_to] : []);
+      const consultor = assignedArr[0] || session?.name || '';
+      const visitData = {
+        client_id: task.client_id,
+        date,
+        hours: task.tempo_previsto,
+        description: task.title + (task.demanda ? ' — ' + task.demanda : ''),
+        created_by: consultor,
+        source_task_id: id,
+        auto_generated: true
+      };
+      if (!autoDocs.length) {
+        await db.collection('visits').add(visitData);
+        toast('✅ Tarefa concluída e visita registrada automaticamente!');
+      } else {
+        await autoDocs[0].ref.update({ client_id: visitData.client_id, hours: visitData.hours, date: visitData.date, description: visitData.description, created_by: visitData.created_by });
+        toast('✅ Visita atualizada automaticamente!');
+      }
+    }
+    if (typeof loadVisits === 'function' && currentClientId === task.client_id) loadVisits(currentClientId);
+  } catch(e) { toast('Tarefa salva (visita não gerada: ' + e.message + ')', 'error'); }
+}
+
 async function changeTaskStatus(id, el) {
   const status = typeof el === 'string' ? el : el.value;
   if (typeof el !== 'string') el.className = `task-status-sel tss-${status}`;
@@ -4214,44 +4258,7 @@ async function changeTaskStatus(id, el) {
   }
   if (task) task.status = status;
 
-  // Se voltou de 'done' para outro status, remove visita auto-gerada
-  if (status !== 'done' && task) {
-    try {
-      const vSnap2 = await db.collection('visits').where('source_task_id','==',id).get();
-      const toDelete = vSnap2.docs.filter(d => d.data().auto_generated && !d.data().source_subtask_id);
-      if (toDelete.length) {
-        await Promise.all(toDelete.map(d => d.ref.delete()));
-        toast('↩️ Visita automática removida pois tarefa foi reaberta');
-        if (typeof loadVisits === 'function' && currentClientId === task.client_id) loadVisits(currentClientId);
-      }
-    } catch(e) {}
-  }
-
-  if (status === 'done' && task && task.client_id && task.tempo_previsto) {
-    try {
-      const vSnap = await db.collection('visits').where('source_task_id','==',id).get();
-      const date = task.due || new Date().toISOString().slice(0,10);
-      const assignedArr = Array.isArray(task.assigned_to) ? task.assigned_to : (task.assigned_to ? [task.assigned_to] : []);
-      const consultor = assignedArr[0] || session?.name || '';
-      const visitData = {
-        client_id: task.client_id,
-        date,
-        hours: task.tempo_previsto,
-        description: task.title + (task.demanda ? ' — ' + task.demanda : ''),
-        created_by: consultor,
-        source_task_id: id,
-        auto_generated: true
-      };
-      if (vSnap.empty) {
-        await db.collection('visits').add(visitData);
-        toast('✅ Tarefa concluída e visita registrada automaticamente!');
-      } else {
-        await db.collection('visits').doc(vSnap.docs[0].id).update({ hours: visitData.hours, date: visitData.date, description: visitData.description });
-        toast('✅ Visita atualizada automaticamente!');
-      }
-      if (typeof loadVisits === 'function' && currentClientId === task.client_id) loadVisits(currentClientId);
-    } catch(e) { toast('Tarefa concluída (visita não gerada: ' + e.message + ')', 'error'); }
-  }
+  if (task) await syncTaskAutoVisit(id, task);
 
   // Atualizar painel de horas se estivermos na aba tarefas do cliente
   if (currentClientId && typeof loadClientTasks === 'function') loadClientTasks(currentClientId);
@@ -4308,6 +4315,10 @@ async function saveTask() {
     if (editId) {
       await db.collection('tasks').doc(editId).update(payload);
       toast('Tarefa atualizada!');
+      // Concluir (ou reabrir) pelo ✏️ Editar também lança/remove as horas no Registro de Visitas
+      const cached = allTasks.find(t=>t.id===editId);
+      if (cached) Object.assign(cached, payload);
+      await syncTaskAutoVisit(editId, payload);
     } else {
       const ref = await db.collection('tasks').add({...payload, status:'pending', created_by:session.name, created_at:firebase.firestore.FieldValue.serverTimestamp()});
       savedDocId = ref.id;
