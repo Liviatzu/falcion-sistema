@@ -1653,8 +1653,21 @@ function fmtDate(ts) {
 function today() {
   return new Date().toISOString().split('T')[0];
 }
-function nowMonth() { return new Date().getMonth()+1; }
-function nowYear()  { return new Date().getFullYear(); }
+// TRAVA DE MES: enquanto preenchida, o sistema continua mostrando este mes mesmo depois da virada.
+// Nao altera nenhum dado. Para liberar, deixe vazio: ''
+const MES_TRAVADO = '2026-11';
+function mesTravadoAtivo() {
+  const d = new Date();
+  const real = `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`;
+  return !!MES_TRAVADO && real > MES_TRAVADO;
+}
+function dataDoMes() {
+  if (!mesTravadoAtivo()) return new Date();
+  const [y,m] = MES_TRAVADO.split('-').map(Number);
+  return new Date(y, m, 0, 12, 0, 0);
+}
+function nowMonth() { return dataDoMes().getMonth()+1; }
+function nowYear()  { return dataDoMes().getFullYear(); }
 
 function toast(msg, type='success') {
   const el = document.getElementById('toast');
@@ -1995,7 +2008,7 @@ function normConsultor(nome) {
 }
 
 function initDashSelects() {
-  const now = new Date();
+  const now = dataDoMes();
   const anoSel = document.getElementById('dash-ano');
   // Só inicializa uma vez (quando ainda não tem opções)
   if (anoSel && !anoSel.options.length) {
@@ -2200,7 +2213,7 @@ async function loadClients() {
   const snap = await db.collection('clients').orderBy('name').get();
   allClients = snap.docs.map(d=>({id:d.id,...d.data()}));
   // Load current month visits to compute real balance
-  const now = new Date();
+  const now = dataDoMes();
   const ym = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}`;
   const vSnap = await db.collection('visits')
     .where('date','>=',ym+'-01').where('date','<=',ym+'-31').get();
@@ -2597,7 +2610,7 @@ async function openClientDetail(id) {
 
   // Compute saldo async
   try {
-    const now = new Date();
+    const now = dataDoMes();
     const ym = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}`;
     const vSnap = await db.collection('visits')
       .where('client_id','==',id).where('date','>=',ym+'-01').where('date','<=',ym+'-31').get();
@@ -3015,7 +3028,7 @@ function abrirModalRelatorio(tipo) {
   document.getElementById('rp-type').value = tipo;
   document.getElementById('rp-title').textContent = tipo === 'visits' ? 'Relatório de Visitas' : 'Relatório de Ocorrências';
   // Default: mês atual
-  const now = new Date();
+  const now = dataDoMes();
   const ini = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}-01`;
   const lastDay = new Date(now.getFullYear(), now.getMonth()+1, 0).getDate();
   const fim = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}-${lastDay}`;
@@ -3270,7 +3283,7 @@ async function loadAllTasks() {
 const MESES_LABEL = ['Jan','Fev','Mar','Abr','Mai','Jun','Jul','Ago','Set','Out','Nov','Dez'];
 function clientTasksYM() {
   if (!window._clientTasksYM) {
-    const n = new Date();
+    const n = dataDoMes();
     window._clientTasksYM = `${n.getFullYear()}-${String(n.getMonth()+1).padStart(2,'0')}`;
   }
   return window._clientTasksYM;
@@ -3288,7 +3301,7 @@ async function loadClientTasks(clientId, showDone, showAllMonths) {
 
   const client = currentClientData || {};
   const initialHours = parseHHMM(client.monthly_quota_hours||'0') + parseHHMM(client.initial_hours||'0');
-  const now = new Date();
+  const now = dataDoMes();
   const realCurYM = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}`;
   const curYM = clientTasksYM(); // mês selecionado pelo usuário (pode ser anterior)
 
@@ -3472,7 +3485,7 @@ window.setTaskView = function(scope, mode) {
 // ============================================================
 // METAS DOS CLIENTES
 // ============================================================
-let metasYM = { year: new Date().getFullYear(), month: new Date().getMonth()+1 };
+let metasYM = { year: nowYear(), month: nowMonth() };
 const MESES_PT = ['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro'];
 
 function metasYMStr() {
@@ -3491,7 +3504,7 @@ function metasMesProximo() {
 }
 
 async function initMetas() {
-  metasYM = { year: new Date().getFullYear(), month: new Date().getMonth()+1 };
+  metasYM = { year: nowYear(), month: nowMonth() };
   await loadMetas();
   await loadMetasHistorico();
 }
@@ -4505,7 +4518,7 @@ async function importarTarefasCron() {
 }
 
 async function loadCronograma(clientId, targetMonth) {
-  const now2 = new Date();
+  const now2 = dataDoMes();
   const curYM2 = `${now2.getFullYear()}-${String(now2.getMonth()+1).padStart(2,'0')}`;
   const prevYM = (()=>{ const d=new Date(now2.getFullYear(),now2.getMonth()-1,1); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`; })();
   if (!targetMonth) targetMonth = curYM2;
@@ -4810,7 +4823,7 @@ async function loadHours(clientId) {
   const initial = parseHHMM(data.initial_hours);
 
   // Get this month's visits
-  const now = new Date();
+  const now = dataDoMes();
   const monthStr = String(now.getMonth()+1).padStart(2,'0');
   const yearStr = String(now.getFullYear());
   const monthStart = `${yearStr}-${monthStr}-01`;
@@ -4869,6 +4882,7 @@ async function saveHours() {
 }
 
 async function virarMes() {
+  if (MES_TRAVADO) { toast('Mês travado: a virada (F5) está bloqueada até a liberação.','error'); return; }
   const now = new Date();
 
   // Detecta o mês a ser fechado: se ainda estamos no mês corrente, fecha o corrente;
@@ -4926,6 +4940,7 @@ async function virarMes() {
 }
 
 window.desfazerF5 = async function(historicoId, initialHoursOriginal, month) {
+  if (MES_TRAVADO) { toast('Mês travado: desfazer F5 está bloqueado até a liberação.','error'); return; }
   // Busca visitas do mês fechado para mostrar preview completo
   const vSnap = await db.collection('visits').where('client_id','==',currentClientId).get();
   const visitsDoMes = vSnap.docs.map(d=>d.data()).filter(v=>v.date&&v.date.startsWith(month));
@@ -5246,7 +5261,7 @@ async function loadReport() {
 
   // Busca clientes, visitas do período e histórico do mês (para initial_hours correto)
   const ym = `${ano}-${mes}`;
-  const now3 = new Date();
+  const now3 = dataDoMes();
   const curYM3 = `${now3.getFullYear()}-${String(now3.getMonth()+1).padStart(2,'0')}`;
   const isMesAtual = ym === curYM3;
 
@@ -5871,7 +5886,7 @@ let asanaConfig = null;
 // CONSULTORES — TAXA DE OCUPAÇÃO
 // ============================================================
 window.loadConsultoresOcupacao = async function() {
-  const now = new Date();
+  const now = dataDoMes();
   const defaultYm = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}`;
   const ymInput = document.getElementById('cons-month');
   if (!ymInput.value) ymInput.value = defaultYm;
@@ -6020,7 +6035,7 @@ window.loadConsultoresOcupacao = async function() {
 
 window.adicionarFeriado = async function() {
   const ymInput = document.getElementById('cons-month');
-  const now = new Date();
+  const now = dataDoMes();
   const ym = ymInput.value || `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}`;
   const dateInput = document.getElementById('novo-feriado-date');
   const dt = dateInput.value;
