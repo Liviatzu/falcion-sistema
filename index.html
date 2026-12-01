@@ -4229,6 +4229,8 @@ async function syncTaskAutoVisit(id, task) {
   try {
     const vSnap = await db.collection('visits').where('source_task_id','==',id).get();
     const autoDocs = vSnap.docs.filter(d => d.data().auto_generated && !d.data().source_subtask_id);
+    const tDoc = await db.collection('tasks').doc(id).get();
+    const subsComHoras = ((tDoc.exists && tDoc.data().subtasks) || []).some(s => parseHHMM(s.hours||'0') > 0);
 
     if (status !== 'done') {
       if (autoDocs.length) {
@@ -4237,6 +4239,9 @@ async function syncTaskAutoVisit(id, task) {
       }
     } else if (!task.client_id) {
       return;
+    } else if (vSnap.docs.some(d => d.data().source_subtask_id) || subsComHoras) {
+      // Tarefa com subtarefas com horas: quem lança são as subtarefas; a principal só fica concluída
+      toast('✅ Tarefa concluída. As horas são lançadas pelas subtarefas.');
     } else if (!task.tempo_previsto) {
       toast('⚠️ Tarefa concluída sem tempo previsto: as horas NÃO foram lançadas. Edite a tarefa e preencha o tempo.', 'error');
       return;
