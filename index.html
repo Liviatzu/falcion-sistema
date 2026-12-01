@@ -1653,20 +1653,26 @@ function fmtDate(ts) {
 function today() {
   return new Date().toISOString().split('T')[0];
 }
-// TRAVA DE MES: enquanto preenchida, o sistema continua mostrando este mes mesmo depois da virada.
-// Nao altera nenhum dado. Para liberar, deixe vazio: ''
-const MES_TRAVADO = '2026-11';
-function mesTravadoAtivo() {
-  const d = new Date();
-  const real = `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`;
-  return !!MES_TRAVADO && real > MES_TRAVADO;
+// MES DE TRABALHO POR CLIENTE: cada cliente continua no mesmo mes ate a master clicar no F5.
+// A data do computador nao vira mes nenhum. O mes fechado vem do historico_mensal (gravado pelo F5).
+const MES_BASE = '2026-11';
+let mesPorCliente = {};
+let _mesGeral = MES_BASE;
+function ymReal() { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`; }
+function ymMais(ym, n) { const [y,m] = ym.split('-').map(Number); const d = new Date(y, m-1+n, 1); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`; }
+function mesCliente(id) { return mesPorCliente[id] || MES_BASE; }
+async function carregarMeses(clients) {
+  const snap = await db.collection('historico_mensal').where('month','>=',MES_BASE).get();
+  const m = {};
+  snap.docs.forEach(d => { const h = d.data(); const prox = ymMais(h.month, 1); if (h.client_id && (!m[h.client_id] || prox > m[h.client_id])) m[h.client_id] = prox; });
+  mesPorCliente = m;
+  const ativos = (clients||[]).filter(c => c.status !== 'archived');
+  if (ativos.length) _mesGeral = ativos.map(c => mesCliente(c.id)).sort()[0];
 }
 function dataDoMes() {
-  if (!mesTravadoAtivo()) return new Date();
-  const [y,m] = MES_TRAVADO.split('-').map(Number);
-  return new Date(y, m, 0, 12, 0, 0);
-}
-function nowMonth() { return dataDoMes().getMonth()+1; }
+  const [y,m] = _mesGeral.split('-').map(Number);
+  return _mesGeral === ymReal() ? new Date() : new Date(y, m, 0, 12, 0, 0);
+}function nowMonth() { return dataDoMes().getMonth()+1; }
 function nowYear()  { return dataDoMes().getFullYear(); }
 
 function toast(msg, type='success') {
@@ -2141,6 +2147,8 @@ async function loadMyTasks() {
 }
 
 async function loadDashboard() {
+  const cMes = await db.collection('clients').get();
+  await carregarMeses(cMes.docs.map(d=>({id:d.id,...d.data()})));
   initDashSelects();
 
   const mes = String(document.getElementById('dash-mes').value).padStart(2,'0');
@@ -2215,11 +2223,13 @@ async function loadClients() {
   // Load current month visits to compute real balance
   const now = dataDoMes();
   const ym = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}`;
+  await carregarMeses(allClients);
   const vSnap = await db.collection('visits')
-    .where('date','>=',ym+'-01').where('date','<=',ym+'-31').get();
+    .where('date','>=',MES_BASE+'-01').get();
   clientMonthUsed = {};
   vSnap.docs.forEach(d=>{
     const v=d.data();
+    if (!v.date || !v.date.startsWith(mesCliente(v.client_id))) return;
     clientMonthUsed[v.client_id]=(clientMonthUsed[v.client_id]||0)+parseHHMM(v.hours);
   });
   // Carregar visitas de setembro para exibir no card
@@ -2610,8 +2620,7 @@ async function openClientDetail(id) {
 
   // Compute saldo async
   try {
-    const now = dataDoMes();
-    const ym = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}`;
+    const ym = mesCliente(id);
     const vSnap = await db.collection('visits')
       .where('client_id','==',id).where('date','>=',ym+'-01').where('date','<=',ym+'-31').get();
     const used = vSnap.docs.reduce((s,d)=>s+parseHHMM(d.data().hours),0);
@@ -2621,7 +2630,7 @@ async function openClientDetail(id) {
 
     // Horas demandadas em tarefas pendentes/em andamento do mês atual
     const tSnap = await db.collection('tasks').where('client_id','==',id).get();
-    const nowYm2 = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}`;
+    const nowYm2 = mesCliente(id);
     const horasTarefas = tSnap.docs.reduce((s,d)=>{
       const t=d.data();
       if (t.status==='done') return s;
@@ -3283,8 +3292,7 @@ async function loadAllTasks() {
 const MESES_LABEL = ['Jan','Fev','Mar','Abr','Mai','Jun','Jul','Ago','Set','Out','Nov','Dez'];
 function clientTasksYM() {
   if (!window._clientTasksYM) {
-    const n = dataDoMes();
-    window._clientTasksYM = `${n.getFullYear()}-${String(n.getMonth()+1).padStart(2,'0')}`;
+    window._clientTasksYM = mesCliente(currentClientId);
   }
   return window._clientTasksYM;
 }
@@ -3301,8 +3309,7 @@ async function loadClientTasks(clientId, showDone, showAllMonths) {
 
   const client = currentClientData || {};
   const initialHours = parseHHMM(client.monthly_quota_hours||'0') + parseHHMM(client.initial_hours||'0');
-  const now = dataDoMes();
-  const realCurYM = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}`;
+  const realCurYM = mesCliente(clientId);
   const curYM = clientTasksYM(); // mês selecionado pelo usuário (pode ser anterior)
 
   const isMasterG = session && session.role === 'master';
@@ -4823,9 +4830,7 @@ async function loadHours(clientId) {
   const initial = parseHHMM(data.initial_hours);
 
   // Get this month's visits
-  const now = dataDoMes();
-  const monthStr = String(now.getMonth()+1).padStart(2,'0');
-  const yearStr = String(now.getFullYear());
+  const [yearStr, monthStr] = mesCliente(clientId).split('-');
   const monthStart = `${yearStr}-${monthStr}-01`;
   const monthEnd = `${yearStr}-${monthStr}-31`;
 
@@ -4882,17 +4887,20 @@ async function saveHours() {
 }
 
 async function virarMes() {
-  if (MES_TRAVADO) { toast('Mês travado: a virada (F5) está bloqueada até a liberação.','error'); return; }
+  if (!session || session.role !== 'master') { toast('Só a master pode virar o mês.','error'); return; }
+  // Confere no banco, na hora, qual mês este cliente está fechando
+  const fresh = await db.collection('clients').doc(currentClientId).get();
+  currentClientData = { ...currentClientData, ...fresh.data() };
+  await carregarMeses(allClients);
+  if (mesCliente(currentClientId) >= ymReal()) { toast('Este mês ainda não terminou, ou já foi virado para este cliente.','error'); return; }
   const now = new Date();
 
   // Detecta o mês a ser fechado: se ainda estamos no mês corrente, fecha o corrente;
   // se já estamos no próximo mês (ex: agosto fechando julho), usa o mês anterior
   // F5 sempre fecha o mês anterior (fluxo: pressionar em outubro fecha setembro)
-  const prevDate = new Date(now.getFullYear(), now.getMonth() - 1, 1);
-  const prevYM = `${prevDate.getFullYear()}-${String(prevDate.getMonth()+1).padStart(2,'0')}`;
-  const ym = prevYM;
+  const ym = mesCliente(currentClientId);
 
-  const ymDate = new Date(ym + '-01');
+  const ymDate = new Date(ym + '-02T12:00');
   const monthLabel = ymDate.toLocaleDateString('pt-BR', {month:'long', year:'numeric'});
 
   const initial = parseHHMM(currentClientData.initial_hours || '0');
@@ -4930,6 +4938,8 @@ async function virarMes() {
   // Atualiza initial_hours do cliente
   await db.collection('clients').doc(currentClientId).update({ initial_hours: novoInicial });
   currentClientData.initial_hours = novoInicial;
+  await carregarMeses(allClients);
+  window._clientTasksYM = null;
 
   document.getElementById('detail-saldo').textContent = novoInicial + ' h';
   document.getElementById('detail-saldo').style.color = saldo < 0 ? 'var(--danger)' : 'var(--navy)';
@@ -4940,7 +4950,6 @@ async function virarMes() {
 }
 
 window.desfazerF5 = async function(historicoId, initialHoursOriginal, month) {
-  if (MES_TRAVADO) { toast('Mês travado: desfazer F5 está bloqueado até a liberação.','error'); return; }
   // Busca visitas do mês fechado para mostrar preview completo
   const vSnap = await db.collection('visits').where('client_id','==',currentClientId).get();
   const visitsDoMes = vSnap.docs.map(d=>d.data()).filter(v=>v.date&&v.date.startsWith(month));
@@ -4974,6 +4983,8 @@ window.desfazerF5 = async function(historicoId, initialHoursOriginal, month) {
   if (!confirm(preview)) return;
 
   await db.collection('historico_mensal').doc(historicoId).delete();
+  await carregarMeses(allClients);
+  window._clientTasksYM = null;
   await db.collection('clients').doc(currentClientId).update({ initial_hours: initialHoursOriginal });
   currentClientData.initial_hours = initialHoursOriginal;
   const idx = allClients.findIndex(c => c.id === currentClientId);
@@ -5273,7 +5284,7 @@ async function loadReport() {
   const [cSnap, vSnap, hSnap, hSnapNext] = await Promise.all([
     db.collection('clients').where('status','==','active').get(),
     db.collection('visits').get(),
-    isMesAtual ? Promise.resolve(null) : db.collection('historico_mensal').where('month','==',ym).get(),
+    db.collection('historico_mensal').where('month','==',ym).get(),
     isMesAtual ? Promise.resolve(null) : db.collection('historico_mensal').where('month','==',ymNext).get()
   ]);
 
