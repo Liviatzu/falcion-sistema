@@ -3098,7 +3098,7 @@ async function gerarRelatorioVisitas(ini, fim) {
     .filter(v => v.date >= ini && v.date <= fim)
     .sort((a,b)=>a.date.localeCompare(b.date));
   const total = visits.reduce((s,v)=>s+parseHHMM(v.hours),0);
-  // Horas propostas = contratuais + resíduo (igual ao "a executar" do card)
+  // Horas a executar = contratuais + resíduo (igual ao "a executar" do card)
   const propostas = (parseHHMM(c.monthly_quota_hours||'0')||0) + (parseHHMM(c.initial_hours||'0')||0);
   const fmtD = d => new Date(d+'T12:00:00').toLocaleDateString('pt-BR',{day:'2-digit',month:'long',year:'numeric'});
   const periodo = `${fmtD(ini)} a ${fmtD(fim)}`;
@@ -3126,15 +3126,15 @@ async function gerarRelatorioVisitas(ini, fim) {
     <button onclick="window.close()" style="background:#1A2F4A;color:#C9A84C;border:none;border-radius:8px;padding:0.5rem 1.2rem;font-size:0.85rem;font-weight:700;cursor:pointer">← Voltar ao sistema</button>
   </div>
   <div class="header">
-    <div><h1>${c.name}</h1><div class="sub">Relatório de Visitas — ${periodo}</div></div>
+    <div><h1>${c.name}</h1><div class="sub">Relatório de Visitas - ${periodo}</div></div>
     <div class="meta">Falcioni Consultoria<br>Gerado em ${new Date().toLocaleDateString('pt-BR')}</div>
   </div>
   <table><thead><tr><th>Data</th><th>Consultor(a)</th><th>Horas</th><th>Atividade realizada</th></tr></thead>
-  <tbody>${visits.length ? visits.map(v=>`<tr><td>${fmtDateStr(v.date)}</td><td class="consultant">${v.created_by||'—'}</td><td style="white-space:nowrap">${fmtHHMM(parseHHMM(v.hours))}</td><td>${v.description||''}</td></tr>`).join('') : '<tr><td colspan="4" style="text-align:center;color:#8A9BAE">Nenhuma visita no período</td></tr>'}
+  <tbody>${visits.length ? visits.map(v=>`<tr><td>${fmtDateStr(v.date)}</td><td class="consultant">${v.created_by||''}</td><td style="white-space:nowrap">${fmtHHMM(parseHHMM(v.hours))}</td><td>${(v.description||'').replace(/\s*[—–]\s*/g,' - ')}</td></tr>`).join('') : '<tr><td colspan="4" style="text-align:center;color:#8A9BAE">Nenhuma visita no período</td></tr>'}
   </tbody></table>
   <div class="saldo-box" style="margin-top:1.5rem;page-break-inside:avoid">
-    <div class="saldo-item"><div class="saldo-lbl">Horas propostas</div><div class="saldo-val">${fmtHHMM(propostas)}</div></div>
-    <div class="saldo-item"><div class="saldo-lbl">Horas realizadas</div><div class="saldo-val">${fmtHHMM(total)}</div></div>
+    <div class="saldo-item"><div class="saldo-lbl">Horas a executar</div><div class="saldo-val">${fmtHHMM(propostas)}</div></div>
+    <div class="saldo-item"><div class="saldo-lbl">Horas executadas</div><div class="saldo-val">${fmtHHMM(total)}</div></div>
     <div class="saldo-item"><div class="saldo-lbl">Horas finais</div><div class="saldo-val" style="color:${propostas-total<0?'#E74C3C':'#27AE60'}">${fmtHHMM(propostas-total)}</div></div>
   </div>
   <script>window.print();<\/script></body></html>`);
