@@ -3099,7 +3099,16 @@ async function gerarRelatorioVisitas(ini, fim) {
     .sort((a,b)=>a.date.localeCompare(b.date));
   const total = visits.reduce((s,v)=>s+parseHHMM(v.hours),0);
   // Horas a executar = contratuais + resíduo (igual ao "a executar" do card)
-  const propostas = (parseHHMM(c.monthly_quota_hours||'0')||0) + (parseHHMM(c.initial_hours||'0')||0);
+  let propostas = (parseHHMM(c.monthly_quota_hours||'0')||0) + (parseHHMM(c.initial_hours||'0')||0);
+  // Mês já virado no F5: usa o que foi guardado no F5 daquele mês (a executar = novo inicial + usado)
+  if (ini.slice(0,7) === fim.slice(0,7)) {
+    try {
+      const hSnap = await db.collection('historico_mensal').where('client_id','==',currentClientId).get();
+      const hs = hSnap.docs.map(d=>d.data()).filter(h => h.month === ini.slice(0,7) && h.novo_inicial != null && h.used_hours != null);
+      hs.sort((a,b)=> ((b.saved_at&&b.saved_at.seconds)||0) - ((a.saved_at&&a.saved_at.seconds)||0));
+      if (hs.length) propostas = parseHHMM(hs[0].novo_inicial) + parseHHMM(hs[0].used_hours);
+    } catch(e) { console.warn('historico', e); }
+  }
   const fmtD = d => new Date(d+'T12:00:00').toLocaleDateString('pt-BR',{day:'2-digit',month:'long',year:'numeric'});
   const periodo = `${fmtD(ini)} a ${fmtD(fim)}`;
   const w = window.open('','_blank');
