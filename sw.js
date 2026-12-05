@@ -23,3 +23,4 @@ self.addEventListener('fetch', e => {
     }).catch(() => caches.match(e.request))
   );
 });
+// v205 republicado 05/12/2026
